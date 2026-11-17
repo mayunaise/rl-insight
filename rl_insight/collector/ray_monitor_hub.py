@@ -116,16 +116,24 @@ class MonitorHubActor(MonitorCollector):
             self._metrics_port, addr=self._node_ip
         )
         self._metrics_port = self._metrics_server.server_port
-        self._registry: MetricRegistry = MetricRegistry(namespace=namespace)
-        self._registry.value(
-            "experiment_info", "Experiment execution identity.", 1, {}, context.labels()
-        )
-        self._trace_collector = OpenTelemetryTraceCollector(
-            namespace=namespace,
-            endpoint=service_url_from_server_url(
-                context.server_url, services.get("otlp_port"), "/v1/traces"
-            ),
-        )
+        try:
+            self._registry: MetricRegistry = MetricRegistry(namespace=namespace)
+            self._registry.value(
+                "experiment_info",
+                "Experiment execution identity.",
+                1,
+                {},
+                context.labels(),
+            )
+            self._trace_collector = OpenTelemetryTraceCollector(
+                namespace=namespace,
+                endpoint=service_url_from_server_url(
+                    context.server_url, services.get("otlp_port"), "/v1/traces"
+                ),
+            )
+        except Exception:
+            self._close_metrics_server()
+            raise
         self._context = context
         self._initialized = True
         self._flush_pending_events()
@@ -246,10 +254,13 @@ class MonitorHubActor(MonitorCollector):
         finally:
             self._closed = True
             if self._initialized:
-                self._metrics_server.shutdown()
-                self._metrics_server.server_close()
-                self._metrics_thread.join(timeout=1)
+                self._close_metrics_server()
         logger.info("[rl-insight] Monitor Hub is closed")
+
+    def _close_metrics_server(self) -> None:
+        self._metrics_server.shutdown()
+        self._metrics_server.server_close()
+        self._metrics_thread.join(timeout=1)
 
     def get_context(self) -> RunContext | None:
         if not self._initialized or self._closed:

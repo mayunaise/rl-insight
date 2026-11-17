@@ -122,6 +122,48 @@ def test_init_should_configure_collectors_and_register_scrape_target_when_create
     assert instance.get_context().experiment_name == f"chosen-{suffix}"
 
 
+def test_failed_collector_setup_releases_each_bound_endpoint(monkeypatch) -> None:
+    import requests
+
+    servers = []
+    start_server = hub_module.start_metrics_http_server
+
+    def start(port, addr):
+        server, thread = start_server(port, addr)
+        servers.append((server, thread))
+        return server, thread
+
+    monkeypatch.setattr(hub_module, "start_metrics_http_server", start)
+    monkeypatch.setattr(hub_module, "MetricRegistry", MagicMock())
+    monkeypatch.setattr(
+        hub_module, "initialize_server_connection", lambda _url: {"otlp_port": 4318}
+    )
+    monkeypatch.setattr(hub_module.ray.util, "get_node_ip_address", lambda: "127.0.0.1")
+    monkeypatch.setenv("OTEL_BSP_MAX_QUEUE_SIZE", "1")
+    monkeypatch.setenv("OTEL_BSP_MAX_EXPORT_BATCH_SIZE", "512")
+    conf = OmegaConf.create(
+        {
+            "server": {"namespace": "trainer", "url": "http://127.0.0.1:18080"},
+            "prometheus": {"metrics_report_port": 0},
+        }
+    )
+    instance = HubImplementation.__new__(HubImplementation)
+    instance.__init__()
+    try:
+        for _ in range(2):
+            with pytest.raises(ValueError, match="max_export_batch_size"):
+                instance.init(conf)
+            with pytest.raises(requests.ConnectionError):
+                requests.get(
+                    f"http://127.0.0.1:{servers[-1][0].server_port}/metrics", timeout=1
+                )
+    finally:
+        for server, thread in servers:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=1)
+
+
 @pytest.mark.parametrize(
     ("event", "method", "expected_call"),
     [

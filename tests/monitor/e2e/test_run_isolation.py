@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from urllib.parse import urlsplit
@@ -435,8 +436,9 @@ finally:
             assert processes[1].returncode == 0, logs[1].read_text()
             spans = stack.backend.span_attributes
             assert len(spans) == 3
-            assert {span["attributes"]["experiment_name"] for span in spans} == {
-                c["experiment_name"] for c in contexts
+            assert Counter(span["attributes"]["experiment_name"] for span in spans) == {
+                contexts[0]["experiment_name"]: 1,
+                contexts[1]["experiment_name"]: 2,
             }
             assert all(span["attributes"]["project"] == "concurrent" for span in spans)
     finally:

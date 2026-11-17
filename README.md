@@ -118,7 +118,7 @@ insight.init(
             "url": "http://<server-ip>:18080",
         },
         "prometheus": {
-            "metrics_report_port": 9092,
+            "metrics_report_port": 0,
         },
     },
 )
