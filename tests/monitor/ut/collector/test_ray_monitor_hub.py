@@ -56,7 +56,7 @@ def test_init_should_configure_collectors_and_register_scrape_target_when_create
 ) -> None:
     registry = MagicMock()
     trace_collector = MagicMock(enabled=True)
-    start_server = MagicMock()
+    start_server = MagicMock(return_value=(MagicMock(server_port=9092), MagicMock()))
     update_config = MagicMock(return_value=True)
     monkeypatch.setattr(
         hub_module,

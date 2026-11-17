@@ -26,6 +26,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from wsgiref.simple_server import WSGIServer
 
 import requests
 import yaml
@@ -244,15 +245,20 @@ def _merge_labels(
     return out
 
 
-def start_metrics_http_server(port: int, addr: str = "") -> None:
+def start_metrics_http_server(
+    port: int, addr: str = ""
+) -> tuple[WSGIServer, threading.Thread]:
     """Start a background thread serving ``/metrics`` via ``prometheus_client``.
 
     Args:
-        port: TCP port to listen on.
+        port: TCP port to listen on; zero selects an available port.
         addr: Bind address; empty may mean all interfaces depending on library defaults.
+
+    Returns:
+        The bound server and its serving thread; the caller owns their shutdown.
     """
     addr = addr.strip("[]") if addr else addr
-    start_http_server(port, addr=addr)
+    return start_http_server(port, addr=addr)
 
 
 class MetricRegistry:

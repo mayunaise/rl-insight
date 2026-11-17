@@ -24,7 +24,7 @@ import subprocess
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -310,3 +310,139 @@ finally:
             and group["labels"]["experiment_name"] == context["experiment_name"]
             for group in targets
         )
+
+
+def test_concurrent_jobs_use_distinct_default_endpoints_and_close_independently(stack):
+    import ray
+    import yaml
+    from prometheus_client.parser import text_string_to_metric_families
+
+    script = r"""
+import json, sys
+from pathlib import Path
+import ray
+import rl_insight as insight
+from rl_insight.client.ray_monitor_client import get_or_create_monitor_hub
+ray.init(address=sys.argv[1], log_to_driver=False)
+try:
+    insight.init(project="concurrent", experiment_name="same")
+    path = Path(sys.argv[2])
+
+    def report(context, value):
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({**context.to_dict(), "value": value}))
+        temporary.replace(path)
+
+    value = 1
+    while True:
+        insight.metric_gauge("progress", value)
+        with insight.trace_state("step", state_lane_id="worker"):
+            pass
+        context = insight.get_context()
+        assert context is not None, "Hub did not initialize"
+        report(context, value)
+        command = input()
+        if command == "close":
+            break
+        value = int(command)
+    ray.get(get_or_create_monitor_hub().close.remote(), timeout=20)
+    report(context, "closed")
+    input()
+finally:
+    ray.shutdown()
+"""
+    info = ray.init(num_cpus=2, include_dashboard=False, log_to_driver=False)
+    processes = []
+    logs = [stack.path / f"job-{i}.log" for i in range(2)]
+    states = [stack.path / f"job-{i}.json" for i in range(2)]
+
+    def await_value(index, value):
+        deadline = time.monotonic() + 60
+        while True:
+            if states[index].exists():
+                state = json.loads(states[index].read_text())
+                if state["value"] == value:
+                    return state
+            assert processes[index].poll() is None, logs[index].read_text()
+            assert time.monotonic() < deadline, logs[index].read_text()
+            time.sleep(0.05)
+
+    session = requests.Session()
+    session.trust_env = False
+
+    def progress(context):
+        response = session.get(context["metrics_endpoint"], timeout=5)
+        response.raise_for_status()
+        samples = [
+            sample
+            for family in text_string_to_metric_families(response.text)
+            for sample in family.samples
+            if sample.name == "rl_insight_monitor_progress"
+        ]
+        assert len(samples) == 1
+        assert samples[0].labels == {
+            "project": "concurrent",
+            "experiment_name": context["experiment_name"],
+        }
+        return samples[0].value
+
+    try:
+        with ExitStack() as resources:
+            for index in range(2):
+                processes.append(
+                    subprocess.Popen(
+                        [
+                            sys.executable,
+                            "-c",
+                            script,
+                            info.address_info["gcs_address"],
+                            str(states[index]),
+                        ],
+                        stdin=subprocess.PIPE,
+                        stdout=resources.enter_context(logs[index].open("w")),
+                        stderr=subprocess.STDOUT,
+                        text=True,
+                        env={
+                            **os.environ,
+                            "RL_INSIGHT_SERVER_URL": stack.url,
+                            "RL_INSIGHT_SERVER_BACKEND": "ray",
+                            "RL_INSIGHT_CONFIG": "",
+                        },
+                    )
+                )
+            contexts = [await_value(index, 1) for index in range(2)]
+            assert len({c["experiment_name"] for c in contexts}) == 2
+            assert len({c["metrics_endpoint"] for c in contexts}) == 2
+            targets = yaml.safe_load(
+                (stack.path / "data/targets/prometheus-targets.yml").read_text()
+            )
+            assert {target for group in targets for target in group["targets"]} == {
+                urlsplit(c["metrics_endpoint"]).netloc for c in contexts
+            }
+            assert [progress(c) for c in contexts] == [1, 1]
+            processes[0].stdin.write("close\n")
+            processes[0].stdin.flush()
+            await_value(0, "closed")
+            assert processes[0].poll() is None
+            with pytest.raises(requests.ConnectionError):
+                session.get(contexts[0]["metrics_endpoint"], timeout=2)
+            processes[1].stdin.write("2\n")
+            processes[1].stdin.flush()
+            assert progress(await_value(1, 2)) == 2
+            processes[0].communicate("exit\n", timeout=30)
+            assert processes[0].returncode == 0, logs[0].read_text()
+            processes[1].communicate("close\nexit\n", timeout=30)
+            assert processes[1].returncode == 0, logs[1].read_text()
+            spans = stack.backend.span_attributes
+            assert len(spans) == 3
+            assert {span["attributes"]["experiment_name"] for span in spans} == {
+                c["experiment_name"] for c in contexts
+            }
+            assert all(span["attributes"]["project"] == "concurrent" for span in spans)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.terminate()
+                process.wait(15)
+        session.close()
+        ray.shutdown()

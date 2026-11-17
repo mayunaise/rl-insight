@@ -58,7 +58,7 @@ class MonitorDefaults:
     PROJECT_NAME = "default"
     EXPERIMENT_NAME = "default"
     NAMESPACE = "rl_insight_monitor"
-    METRICS_REPORT_PORT = 9092
+    METRICS_REPORT_PORT = 0
 
 
 class MonitorBackend:

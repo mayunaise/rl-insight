@@ -112,7 +112,10 @@ class MonitorHubActor(MonitorCollector):
         self._node_ip = ray.util.get_node_ip_address()
         self._metrics_port = int(conf.prometheus.metrics_report_port)
         # Bind before creating collectors so a failed bind can be retried.
-        start_metrics_http_server(self._metrics_port, addr=self._node_ip)
+        self._metrics_server, self._metrics_thread = start_metrics_http_server(
+            self._metrics_port, addr=self._node_ip
+        )
+        self._metrics_port = self._metrics_server.server_port
         self._registry: MetricRegistry = MetricRegistry(namespace=namespace)
         self._registry.value(
             "experiment_info", "Experiment execution identity.", 1, {}, context.labels()
@@ -235,11 +238,17 @@ class MonitorHubActor(MonitorCollector):
             self._trace_collector.flush()
 
     def close(self) -> None:
-        """Flush the shared Hub and stop accepting events and registrations."""
+        """Flush the shared Hub and release its metrics endpoint."""
         if self._closed:
             return
-        self.flush()
-        self._closed = True
+        try:
+            self.flush()
+        finally:
+            self._closed = True
+            if self._initialized:
+                self._metrics_server.shutdown()
+                self._metrics_server.server_close()
+                self._metrics_thread.join(timeout=1)
         logger.info("[rl-insight] Monitor Hub is closed")
 
     def get_context(self) -> RunContext | None:

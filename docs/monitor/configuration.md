@@ -78,7 +78,7 @@ The server YAML uses `server.backend: local` to manage service processes. This i
 | `server.url` | Empty | Required server API URL for Ray; not the Grafana URL |
 | `server.backend` | `ray` | Selects `ray` or `push` |
 | `server.namespace` | `rl_insight_monitor` | Ray metric prefix and OTEL service name, not Ray actor namespace |
-| `prometheus.metrics_report_port` | `9092` | Hub HTTP port scraped by Prometheus |
+| `prometheus.metrics_report_port` | `0` | Hub HTTP port scraped by Prometheus; `0` selects an available port |
 
 Save the following as `client.yaml` on each training node:
 
@@ -88,7 +88,7 @@ server:
   url: http://<server-ip>:18080
   namespace: rl_insight_monitor
 prometheus:
-  metrics_report_port: 9092
+  metrics_report_port: 0
 ```
 
 Set the path before starting training:
@@ -110,7 +110,7 @@ From lowest to highest priority:
 
 For example, if the YAML specifies port `18080` but `RL_INSIGHT_SERVER_URL` specifies `18081`, the client connects to `18081`. A missing or unreadable external YAML logs a warning and is ignored.
 
-The Ray hub is shared within a job. Its first initialization establishes its settings; later workers do not reconfigure it. Restart the job after changing hub settings. Jobs whose hubs share a host need distinct available reporting ports. Keep the default namespace when using bundled dashboards.
+The Ray hub is shared within a job. Its first initialization establishes its settings; later workers do not reconfigure it. Restart the job after changing hub settings. Leave the reporting port at `0` for multiple jobs on one host, or assign distinct fixed ports. Keep the default namespace when using bundled dashboards.
 
 ## Connectivity and verification
 
@@ -120,7 +120,7 @@ For the Ray backend, verify these paths:
 | --- | --- | --- |
 | Training processes | RL-Insight server API | `18080` |
 | Ray hub / trace exporters | Tempo OTLP HTTP | `4318` |
-| Prometheus | Ray hub metrics endpoint | `9092` |
+| Prometheus | Ray hub metrics endpoint | Automatically assigned, or explicitly configured |
 | Prometheus | Registered engine or hardware exporter | Endpoint-specific |
 | Browser | Grafana | `3000` |
 

@@ -190,7 +190,7 @@ insight.init(
             "url": "http://<server-ip>:18080",
         },
         "prometheus": {
-            "metrics_report_port": 9092,
+            "metrics_report_port": 0,
         },
     },
 )
@@ -202,6 +202,14 @@ Environment variables take precedence for common deployment settings:
 |---|---|
 | `RL_INSIGHT_SERVER_URL` | RL-Insight server URL, for example `http://<server-ip>:18080`. |
 | `RL_INSIGHT_SERVER_BACKEND` | Trainer-side monitor client backend (`server.backend`), for example `ray`. Also applies to worker processes that call `rl_insight.init()` without a config. |
+
+## Monitor Multiple Training Jobs
+
+Start one RL-Insight server and give each independent Ray job the same `RL_INSIGHT_SERVER_URL`. Leave `prometheus.metrics_report_port` unset or set it to `0` to select an available port automatically. For a fixed port, assign a different available port to each Hub on the same host.
+
+In the existing Grafana dashboard, select **Project** and **Experiment**. Each job has a distinct execution name, even when its configured project and experiment names match.
+
+Prometheus must be able to reach the Hub and registered exporter ports on the training nodes. Registered targets remain after a job exits; an unavailable exporter appears as `up=0`.
 
 ## Troubleshooting
 
